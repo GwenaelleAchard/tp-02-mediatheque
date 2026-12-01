@@ -6,8 +6,13 @@ import fr.tilleuls.mediatheque.model.Document;
 import fr.tilleuls.mediatheque.model.Reservation;
 
 import java.time.Clock;
+import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+
+import fr.tilleuls.mediatheque.model.Categorie;
+import fr.tilleuls.mediatheque.model.StatutReservation;
 
 /**
  * Réservations de documents. Règles métier : docs/SPEC_RESERVATION.md
@@ -30,8 +35,29 @@ public class ServiceReservation {
      * @throws ReservationRefuseeException si la réservation n'est pas possible
      */
     public Reservation reserver(Adherent adherent, Document document) {
-        // TODO US 1
-        throw new UnsupportedOperationException("Pas encore implémenté");
+        if (!emprunts.estEmprunte(document.code())) {
+            throw new ReservationRefuseeException("Le document " + document.code() + " n'est pas actuellement emprunté");
+        }
+
+        boolean dejaReserve = reservations.deLAdherent(adherent.numero()).stream()
+                .anyMatch(reservation -> reservation.document().code().equals(document.code())
+                        && reservation.statut() != StatutReservation.EXPIREE);
+        if (dejaReserve) {
+            throw new ReservationRefuseeException("Une réservation est déjà en cours pour ce document");
+        }
+
+        long enCours = reservations.deLAdherent(adherent.numero()).stream()
+                .filter(reservation -> reservation.statut() == StatutReservation.EN_ATTENTE
+                        || reservation.statut() == StatutReservation.DISPONIBLE)
+                .count();
+        int maximum = adherent.categorie() == Categorie.ENFANT ? 1 : 3;
+        if (enCours >= maximum) {
+            throw new ReservationRefuseeException("Le maximum de " + maximum + " réservation(s) en cours est atteint");
+        }
+
+        Reservation reservation = new Reservation(adherent, document, LocalDate.now(horloge));
+        reservations.enregistrer(reservation);
+        return reservation;
     }
 
     /**
@@ -40,8 +66,17 @@ public class ServiceReservation {
      * @return la réservation mise à disposition, ou vide si personne n'attendait ce document
      */
     public Optional<Reservation> documentRendu(Document document) {
-        // TODO US 2
-        throw new UnsupportedOperationException("Pas encore implémenté");
+        Optional<Reservation> premiere = reservations.duDocument(document.code()).stream()
+                .filter(reservation -> reservation.statut() == StatutReservation.EN_ATTENTE)
+                .min(java.util.Comparator.comparing(Reservation::dateReservation));
+
+        if (premiere.isEmpty()) {
+            return Optional.empty();
+        }
+
+        Reservation reservation = premiere.get();
+        reservation.mettreADisposition(calculerDateLimite(LocalDate.now(horloge)));
+        return Optional.of(reservation);
     }
 
     /**
@@ -50,7 +85,31 @@ public class ServiceReservation {
      * @return les réservations qui viennent d'expirer
      */
     public List<Reservation> expirerReservations() {
-        // TODO US 3
-        throw new UnsupportedOperationException("Pas encore implémenté");
+        LocalDate aujourdHui = LocalDate.now(horloge);
+        List<Reservation> expirees = new ArrayList<>();
+
+        for (Reservation reservation : reservations.toutes()) {
+            if (reservation.statut() == StatutReservation.DISPONIBLE
+                    && reservation.dateLimiteRetrait() != null
+                    && aujourdHui.isAfter(reservation.dateLimiteRetrait())) {
+                reservation.expirer();
+                expirees.add(reservation);
+
+                reservations.duDocument(reservation.document().code()).stream()
+                        .filter(suivante -> suivante.statut() == StatutReservation.EN_ATTENTE)
+                        .min(java.util.Comparator.comparing(Reservation::dateReservation))
+                        .ifPresent(suivante -> suivante.mettreADisposition(calculerDateLimite(aujourdHui)));
+            }
+        }
+        return expirees;
+    }
+
+    private LocalDate calculerDateLimite(LocalDate jour) {
+        LocalDate limite = jour.plusDays(3);
+        while (limite.getDayOfWeek() == java.time.DayOfWeek.SUNDAY
+                || limite.getDayOfWeek() == java.time.DayOfWeek.MONDAY) {
+            limite = limite.plusDays(1);
+        }
+        return limite;
     }
 }

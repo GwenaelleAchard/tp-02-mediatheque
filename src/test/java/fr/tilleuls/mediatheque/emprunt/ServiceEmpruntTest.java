@@ -110,11 +110,30 @@ class ServiceEmpruntTest {
         assertEquals(LocalDate.of(2026, 12, 15), emprunt.dateRetourPrevue());
     }
 
+    @Test
+    void repository_compte_separement_plusieurs_adherents() {
+        EmpruntRepositoryEnMemoire repositoryMulti = new EmpruntRepositoryEnMemoire();
+        Emprunt empruntJeanne = emprunt("A-0042", Categorie.ADULTE, TypeDocument.LIVRE);
+        Emprunt empruntAli = emprunt("A-0043", Categorie.ADULTE, TypeDocument.DVD);
+        repositoryMulti.enregistrer(empruntJeanne);
+        repositoryMulti.enregistrer(empruntAli);
+
+        assertEquals(1, repositoryMulti.nombreEmpruntsEnCours("A-0042"));
+        assertEquals(1, repositoryMulti.nombreEmpruntsEnCours("A-0043"));
+        assertEquals(0, repositoryMulti.nombreEmpruntsEnCours("A-9999"));
+    }
+
     private static Clock horlogeAu(LocalDate jour) {
         return Clock.fixed(jour.atStartOfDay(PARIS).toInstant(), PARIS);
     }
 
     private static Document livre(String code) {
         return new Document(code, "Livre " + code, TypeDocument.LIVRE);
+    }
+
+    private Emprunt emprunt(String codeAdherent, Categorie categorie, TypeDocument typeDocument) {
+        Adherent adherent = new Adherent(codeAdherent, "Adherent " + codeAdherent, categorie);
+        Document document = new Document("D-0001", "Document D-0001", typeDocument);
+        return new Emprunt(adherent, document, LocalDate.now(PARIS), LocalDate.now(PARIS).plusDays(7));
     }
 }
